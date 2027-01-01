@@ -1,0 +1,925 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Sonar beeper</title>
+<meta name="claude:search" content="An interval beeper for the phone. Pick how often it beeps, in seconds or minutes, choose a sound such as a sonar ping, a chime, a bowl or a wood block, and press Start. A round sonar dial counts down to the next beep. Dark sea-coloured screen with large buttons. Also called an interval timer, a repeating timer or a reminder chime.">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#05131b">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Beeper">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" type="image/png" href="icon-192.png">
+<style>
+:root{
+  /* One column, 440px at most. Setup reads as a sentence: "Beep every 5 minutes",
+     with the number set very large. While it runs, the screen is a sonar dial with
+     the countdown in its centre and one ripple per beep. */
+  --sea:#05131b;      /* page */
+  --deck:#0c2331;     /* raised surfaces */
+  --rail:#1c4357;     /* lines and idle controls */
+  --foam:#e4f2f4;     /* text */
+  --mist:#8aabb6;     /* quiet text */
+  --ping:#63d8c6;     /* the one accent: chosen things, Start, the dial */
+  --lamp:#f3b562;     /* Stop and things that need a look */
+  --display:ui-rounded,"SF Pro Rounded","Arial Rounded MT Bold",system-ui,sans-serif;
+  --body:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  color-scheme:dark;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;margin:0}
+body{background:var(--sea);color:var(--foam);font:16px/1.45 var(--body);-webkit-text-size-adjust:100%}
+body.running{background:#000}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--foam);outline-offset:2px}
+[hidden]{display:none!important}
+
+.app{min-height:100%;max-width:440px;margin:0 auto;display:flex;flex-direction:column;gap:24px;
+  padding:max(22px,env(safe-area-inset-top)) max(18px,env(safe-area-inset-right)) max(26px,env(safe-area-inset-bottom)) max(18px,env(safe-area-inset-left))}
+h1{font:700 26px/1.1 var(--display);margin:0}
+h2{font:600 13px/1.2 var(--body);letter-spacing:.08em;text-transform:uppercase;color:var(--mist);margin:0}
+.top{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+.stamp{font-size:11px;color:var(--rail);font-variant-numeric:tabular-nums}
+.where{font-size:13px;color:var(--mist);margin:6px 0 0}
+.screen{display:flex;flex-direction:column;gap:26px}
+.group{display:flex;flex-direction:column;gap:12px}
+.row{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+.hint{font-size:13px;color:var(--mist);margin:0}
+
+/* "Beep every [5] minutes" */
+.every{display:flex;align-items:flex-end;gap:16px;flex-wrap:wrap}
+#amount{width:2.2em;padding:0 0 4px;border:0;border-bottom:2px solid var(--rail);border-radius:0;background:transparent;
+  font:700 68px/1 var(--display);font-variant-numeric:tabular-nums;text-align:center;appearance:textfield;-moz-appearance:textfield}
+#amount::-webkit-outer-spin-button,#amount::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
+#amount:focus{outline:none;border-bottom-color:var(--ping)}
+.seg{display:inline-flex;border:1px solid var(--rail);border-radius:999px;overflow:hidden;margin-bottom:10px}
+.seg button{border:0;background:transparent;padding:11px 14px;min-height:44px;font-size:16px}
+.seg button[aria-pressed="true"]{background:var(--ping);color:var(--sea);font-weight:600}
+
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.sounds{display:grid;grid-template-columns:repeat(auto-fill,minmax(128px,1fr));gap:8px}
+.chip{min-height:42px;padding:8px 15px;border:1px solid var(--rail);border-radius:999px;background:transparent;font-size:15px;text-align:center}
+.sounds .chip{border-radius:14px;text-align:left;padding:11px 14px}
+.chip[aria-pressed="true"]{background:var(--ping);border-color:var(--ping);color:var(--sea);font-weight:600}
+
+input[type=range]{width:100%;accent-color:var(--ping);min-height:32px;margin:0}
+.volval{font-variant-numeric:tabular-nums;color:var(--foam);font-size:15px}
+
+.big{width:100%;min-height:60px;border-radius:18px;font:700 21px/1 var(--display);border:2px solid transparent}
+.go{background:var(--ping);color:#04222a}
+.go:disabled{opacity:.4}
+.stop{background:transparent;border-color:var(--lamp);color:var(--lamp)}
+.cont{background:var(--lamp);color:#2a1a00}
+/* Start stays in reach at the bottom of the screen while the settings scroll above it. */
+.startbar{position:sticky;bottom:0;display:flex;flex-direction:column;gap:10px;margin:0 -18px;
+  padding:18px 18px max(14px,env(safe-area-inset-bottom));
+  background:linear-gradient(to bottom,rgba(5,19,27,0),var(--sea) 20px)}
+.plan{font-size:14px;color:var(--mist);margin:0}
+.say{font-size:14px;color:var(--lamp);margin:0}
+body.running .where,body.running .foot,body.running .stamp{display:none}
+.tips{font-size:14px;color:var(--mist)}
+.tips summary{min-height:36px;display:flex;align-items:center;cursor:pointer}
+.tips ul{margin:4px 0 0;padding-left:20px;display:flex;flex-direction:column;gap:8px}
+.foot{font-size:12px;color:var(--rail);margin:auto 0 0}
+
+/* running */
+.dial{position:relative;width:min(80vw,300px);aspect-ratio:1;margin:6px auto 0}
+.dial svg{position:absolute;inset:0;width:100%;height:100%}
+.dial .track{fill:none;stroke:var(--rail);stroke-width:2}
+.dial .faint{fill:none;stroke:var(--rail);stroke-width:1;opacity:.55}
+.dial .arc{fill:none;stroke:var(--ping);stroke-width:5;stroke-linecap:round;transform:rotate(-90deg);transform-origin:130px 130px}
+.dial .ripple{fill:none;stroke:var(--ping);stroke-width:3;opacity:0;transform-box:fill-box;transform-origin:center}
+.dial .ripple.on{animation:ripple 1.8s ease-out}
+@keyframes ripple{0%{opacity:.8;transform:scale(.2)}100%{opacity:0;transform:scale(1)}}
+@media (prefers-reduced-motion:reduce){.dial .ripple.on{animation:none}}
+.centre{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;text-align:center}
+#count{font:700 60px/1 var(--display);font-variant-numeric:tabular-nums}
+#countLbl{font-size:14px;color:var(--mist)}
+.runinfo{display:flex;flex-direction:column;gap:4px;text-align:center}
+#runLine{font-size:17px;margin:0}
+#runStat{font-size:14px;color:var(--mist);margin:0;font-variant-numeric:tabular-nums}
+.note{font-size:14px;color:var(--lamp);margin:0}
+.switch{display:flex;align-items:center;gap:12px;font-size:15px;min-height:44px}
+.switch input{width:22px;height:22px;accent-color:var(--ping);margin:0}
+.where.ok{color:var(--ping)}
+
+/* The three taps, shown in Safari on an iPhone until the app has its Home Screen icon.
+   It covers the app, and its arrow at the bottom points at Safari's Share button. */
+body.installing{overflow:hidden}
+body.installing .app{display:none}
+.install{position:fixed;inset:0;z-index:5;overflow:auto;background:var(--sea);display:flex;flex-direction:column;align-items:center;gap:10px;
+  padding:max(18px,env(safe-area-inset-top)) max(20px,env(safe-area-inset-right)) 0 max(20px,env(safe-area-inset-left))}
+.install>*{width:100%;max-width:400px}
+.install h1{font-size:23px}
+.install p{margin:0}
+.install a{color:var(--ping)}
+.lead{color:var(--mist)}
+.steps{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px;counter-reset:s}
+.steps li{counter-increment:s;position:relative;display:flex;align-items:center;gap:12px;padding:9px 12px 9px 20px;background:var(--deck);border:1px solid var(--rail);border-radius:16px}
+.steps li::before{content:counter(s);position:absolute;left:8px;top:5px;z-index:1;width:22px;height:22px;border-radius:50%;background:var(--ping);color:var(--sea);font:700 14px/22px var(--display);text-align:center}
+.steps div{flex:1;min-width:0}
+.steps b{display:block;font-size:17px;font-weight:600;line-height:1.25}
+.steps small{display:block;font-size:14px;line-height:1.3;color:var(--mist)}
+.ico{flex:none;width:40px;height:40px;border-radius:10px;border:1px solid var(--rail);display:flex;align-items:center;justify-content:center;font-size:14px;font-weight:600}
+.ico svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.warn{display:flex;flex-direction:column;gap:10px;padding:14px;border:1px solid var(--lamp);border-radius:16px}
+.warn p:first-child{color:var(--lamp);font-weight:600}
+.insrow{display:flex;gap:10px;align-items:flex-start;justify-content:space-between}
+.miss{flex:1;min-width:0;font-size:14px;color:var(--mist)}
+.miss summary{min-height:44px;display:flex;align-items:center;cursor:pointer}
+.ghost{flex:none;min-height:44px;padding:8px 16px;border:1px solid var(--rail);border-radius:999px;background:transparent;font-size:15px}
+/* Stays at the bottom edge while the rest scrolls, right above Safari's Share button. */
+.down{position:sticky;bottom:0;margin-top:auto;padding:12px 0 max(6px,env(safe-area-inset-bottom));display:flex;justify-content:center;
+  background:linear-gradient(to bottom,rgba(5,19,27,0),var(--sea) 12px);color:var(--ping);font-size:14px;font-weight:600}
+.down span{display:flex;flex-direction:column;align-items:center;animation:nod 1.4s ease-in-out infinite}
+.down svg{width:30px;height:30px;fill:none;stroke:currentColor;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round}
+@keyframes nod{0%,100%{transform:translateY(-6px)}50%{transform:translateY(1px)}}
+@media (prefers-reduced-motion:reduce){.down span{animation:none}}
+</style>
+</head>
+<body>
+<section class="install" id="install" hidden aria-labelledby="insT">
+  <h1 id="insT">Put Beeper on your Home Screen</h1>
+  <p class="lead" id="insLead">It takes three taps.</p>
+  <div class="warn" id="insWarn" hidden>
+    <p>This page is not open in Safari yet. Only Safari can put it on the Home Screen.</p>
+    <p><a id="insOpen" href="#">Open this page in Safari</a></p>
+    <p>If that does nothing: tap Copy the link, open Safari, and paste it into the address bar.</p>
+    <p><button type="button" class="ghost" id="insCopy">Copy the link</button></p>
+  </div>
+  <ol class="steps" id="insSteps">
+    <li><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10H5v11h14V10h-2M12 15V3M8 7l4-4 4 4"/></svg></span><div><b>Tap Share</b><small>The square with an arrow, at the bottom of the screen.</small></div></li>
+    <li><span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M12 8v8M8 12h8"/></svg></span><div><b>Tap Add to Home Screen</b><small>Scroll down the list to find it.</small></div></li>
+    <li><span class="ico">Add</span><div><b>Tap Add</b><small>At the top right.</small></div></li>
+  </ol>
+  <p id="insAfter">Then open the new Beeper icon. It works in airplane mode too.</p>
+  <div class="insrow">
+    <details class="miss" id="insMiss">
+      <summary>It is not in the list?</summary>
+      <p>Then this page is open inside another app, not in Safari. Tap the compass at the bottom right, or <a id="insOpen2" href="#">open this page in Safari</a>, and do the three taps there.</p>
+    </details>
+    <button type="button" class="ghost" id="insSkip">Not now</button>
+  </div>
+  <div class="down" id="insDown" aria-hidden="true"><span>Share is down here<svg viewBox="0 0 24 24"><path d="M12 4v15M6 13l6 6 6-6"/></svg></span></div>
+</section>
+<main class="app">
+  <header>
+    <div class="top"><h1>Beeper</h1><span class="stamp" id="stamp"></span></div>
+    <p class="where" id="where" hidden></p>
+  </header>
+
+  <section class="screen" id="setup">
+    <div class="group">
+      <h2 id="everyLbl">Beep every</h2>
+      <div class="every">
+        <input id="amount" type="number" inputmode="decimal" min="0" step="any" value="5" aria-labelledby="everyLbl">
+        <div class="seg" role="group" aria-label="Unit">
+          <button type="button" id="unitSec" aria-pressed="false">seconds</button>
+          <button type="button" id="unitMin" aria-pressed="true">minutes</button>
+        </div>
+      </div>
+      <div class="chips" id="everyChips"></div>
+    </div>
+
+    <div class="group">
+      <div class="row"><h2>Sound</h2><p class="hint">Tap one to hear it</p></div>
+      <div class="sounds" id="soundChips"></div>
+    </div>
+
+    <div class="group">
+      <div class="row"><h2 id="volLbl">Volume</h2><span class="volval" id="volVal">80%</span></div>
+      <input id="vol" type="range" min="10" max="100" step="5" value="80" aria-labelledby="volLbl">
+      <p class="hint">The side buttons on the phone set the top level.</p>
+    </div>
+
+    <div class="group">
+      <h2>Stop after</h2>
+      <div class="chips" id="stopChips"></div>
+    </div>
+
+    <details class="tips">
+      <summary>Phone tips</summary>
+      <ul>
+        <li>While it beeps, the side buttons on the phone change the loudness.</li>
+        <li>If the beeps stop when the screen locks, switch on Keep the screen on while it runs.</li>
+        <li>A lit screen warms the phone over many hours. Leave it on a hard surface, not on the bed.</li>
+        <li id="tipAir" hidden>Once this is on the Home Screen it opens with no connection, so airplane mode is fine.</li>
+      </ul>
+    </details>
+
+    <div class="startbar">
+      <button type="button" class="big go" id="startBtn">Start</button>
+      <p class="plan" id="plan"></p>
+      <p class="say" id="say" role="status" hidden></p>
+    </div>
+  </section>
+
+  <section class="screen" id="run" hidden>
+    <div class="dial">
+      <svg viewBox="0 0 260 260" aria-hidden="true">
+        <circle class="faint" cx="130" cy="130" r="42"/>
+        <circle class="faint" cx="130" cy="130" r="84"/>
+        <line class="faint" x1="130" y1="6" x2="130" y2="254"/>
+        <line class="faint" x1="6" y1="130" x2="254" y2="130"/>
+        <circle class="track" cx="130" cy="130" r="124"/>
+        <circle class="ripple" id="ripple" cx="130" cy="130" r="124"/>
+        <circle class="arc" id="arc" cx="130" cy="130" r="124" stroke-dasharray="779.1" stroke-dashoffset="779.1"/>
+      </svg>
+      <div class="centre">
+        <div id="count" role="timer">0:00</div>
+        <div id="countLbl">to the next beep</div>
+      </div>
+    </div>
+    <div class="runinfo">
+      <p id="runLine"></p>
+      <p id="runStat"></p>
+    </div>
+    <p class="note" id="runNote" role="status" hidden></p>
+    <button type="button" class="big cont" id="contBtn" hidden>Continue</button>
+    <button type="button" class="big stop" id="stopBtn">Stop</button>
+    <label class="switch"><input type="checkbox" id="keepOn"> Keep the screen on</label>
+  </section>
+
+  <p class="foot" id="foot"></p>
+</main>
+
+<audio id="player" preload="auto"></audio>
+
+<script id="engine">
+/* The sound engine. No page, no Web Audio: every sound is computed with plain
+   arithmetic and written into a FLAC file in memory, which an ordinary <audio>
+   element plays. iPhones keep that kind of playback going with the screen off
+   and stop the other kinds. */
+var BeeperEngine=(function(){
+"use strict";
+var SR=22050,BLOCK=4096,LEAD=Math.round(0.4*SR);
+
+/* ---------- sound building blocks ---------- */
+function make(sec){return new Float32Array(Math.ceil(sec*SR));}
+function rng(seed){var s=seed>>>0;return function(){s=(Math.imul(s,1664525)+1013904223)>>>0;return s/4294967296;};}
+
+/* Adds a sine to o, starting `at` seconds in.
+   Struck (p.tau): a quick attack, then it dies away with time constant tau.
+   Held (p.hold): a level tone of that length with rounded edges.
+   p.bend starts a struck tone that much sharp and lets it settle. */
+function tone(o,at,p){
+  var start=Math.round(at*SR),amp=p.amp==null?1:p.amp,a=p.a||0.004,ph=0,i,n,t,g;
+  if(p.tau){
+    n=Math.min(o.length-start,Math.ceil(p.tau*10*SR));
+    for(i=0;i<n;i++){
+      t=i/SR;g=(t<a?0.5-0.5*Math.cos(Math.PI*t/a):1)*Math.exp(-t/p.tau);
+      ph+=2*Math.PI*(p.bend?p.f*(1+(p.bend-1)*Math.exp(-t/0.04)):p.f)/SR;
+      o[start+i]+=amp*g*Math.sin(ph);
+    }
+  }else{
+    n=Math.min(o.length-start,Math.ceil(p.hold*SR));
+    for(i=0;i<n;i++){
+      t=i/SR;var left=p.hold-t;
+      g=t<a?0.5-0.5*Math.cos(Math.PI*t/a):(left<a?0.5-0.5*Math.cos(Math.PI*left/a):1);
+      ph+=2*Math.PI*p.f/SR;
+      o[start+i]+=amp*g*Math.sin(ph);
+    }
+  }
+}
+/* Repeats the sound `times` more, each `delay` later and `gain` quieter. */
+function echo(o,delay,gain,times){
+  var dry=o.slice(),d=Math.round(delay*SR),g=1;
+  for(var k=1;k<=times;k++){g*=gain;var off=k*d;for(var i=0;i+off<o.length;i++)o[i+off]+=dry[i]*g;}
+}
+/* A ringing space around the sound: four feedback delays, then two all-pass stages. */
+function reverb(o,p){
+  var n=o.length,wet=new Float32Array(n),i;
+  p.delays.forEach(function(sec){
+    var D=Math.round(sec*SR),line=new Float32Array(D),q=0,lp=0;
+    for(var j=0;j<n;j++){var y=line[q];lp=y*(1-p.damp)+lp*p.damp;line[q]=o[j]+lp*p.fb;wet[j]+=y;if(++q===D)q=0;}
+  });
+  [0.0127,0.0041].forEach(function(sec){
+    var D=Math.round(sec*SR),line=new Float32Array(D),q=0;
+    for(var j=0;j<n;j++){var b=line[q],x=wet[j],y=b-0.5*x;line[q]=x+0.5*y;wet[j]=y;if(++q===D)q=0;}
+  });
+  var s=p.mix/p.delays.length;
+  for(i=0;i<n;i++)o[i]+=wet[i]*s;
+}
+function fadeEnd(o,sec){var m=Math.min(o.length,Math.round(sec*SR));for(var i=0;i<m;i++)o[o.length-m+i]*=1-(i+1)/m;}
+function bell(o,at,f){
+  tone(o,at,{f:f,tau:0.9,a:0.002});
+  tone(o,at,{f:f*2.76,tau:0.45,a:0.002,amp:0.42});
+  tone(o,at,{f:f*5.4,tau:0.22,a:0.002,amp:0.16});
+}
+
+/* ---------- the sounds ---------- */
+var SOUNDS=[
+  {id:'sonar',name:'Sonar',trim:1,make:function(){var o=make(3.4);
+    tone(o,0,{f:1175,tau:0.32,a:0.003,bend:1.015});
+    tone(o,0,{f:1180,tau:0.28,a:0.003,amp:0.45});
+    tone(o,0,{f:2350,tau:0.11,a:0.002,amp:0.10});
+    reverb(o,{mix:0.9,fb:0.82,damp:0.30,delays:[0.0897,0.1171,0.1411,0.1637]});
+    fadeEnd(o,0.5);return o;}},
+  {id:'deep',name:'Deep sonar',trim:1,make:function(){var o=make(4.6);
+    tone(o,0,{f:622,tau:0.55,a:0.004,bend:1.012});
+    tone(o,0,{f:1244,tau:0.20,a:0.003,amp:0.12});
+    echo(o,0.62,0.42,3);
+    reverb(o,{mix:0.8,fb:0.84,damp:0.40,delays:[0.1093,0.1373,0.1597,0.1871]});
+    fadeEnd(o,0.6);return o;}},
+  {id:'blip',name:'Blip',trim:0.8,make:function(){var o=make(0.9);
+    tone(o,0,{f:2093,tau:0.05,a:0.001});
+    echo(o,0.14,0.45,3);
+    fadeEnd(o,0.1);return o;}},
+  {id:'beep',name:'Beep',trim:0.7,make:function(){var o=make(0.2);
+    tone(o,0,{f:880,hold:0.18,a:0.008});
+    tone(o,0,{f:1760,hold:0.18,a:0.008,amp:0.12});
+    return o;}},
+  {id:'double',name:'Double beep',trim:0.7,make:function(){var o=make(0.28);
+    tone(o,0,{f:1046.5,hold:0.09,a:0.006});
+    tone(o,0.17,{f:1046.5,hold:0.09,a:0.006});
+    return o;}},
+  {id:'watch',name:'Watch',trim:0.45,make:function(){var o=make(0.2);
+    [0,0.115].forEach(function(t){
+      tone(o,t,{f:4096,hold:0.06,a:0.002});
+      tone(o,t,{f:8192,hold:0.06,a:0.002,amp:0.08});
+    });
+    return o;}},
+  {id:'chime',name:'Chime',trim:0.9,make:function(){var o=make(2.6);
+    bell(o,0,1046.5);
+    reverb(o,{mix:0.25,fb:0.70,damp:0.20,delays:[0.0297,0.0371,0.0411,0.0437]});
+    fadeEnd(o,0.3);return o;}},
+  {id:'ding',name:'Ding dong',trim:0.9,make:function(){var o=make(2.9);
+    bell(o,0,659.26);bell(o,0.5,523.25);
+    reverb(o,{mix:0.25,fb:0.70,damp:0.20,delays:[0.0297,0.0371,0.0411,0.0437]});
+    fadeEnd(o,0.3);return o;}},
+  {id:'bowl',name:'Bowl',trim:1,make:function(){var o=make(5.2);
+    tone(o,0,{f:392,tau:2.2,a:0.02});
+    tone(o,0,{f:392.8,tau:2.2,a:0.02,amp:0.6});
+    tone(o,0,{f:1062.3,tau:1.4,a:0.015,amp:0.45});
+    tone(o,0,{f:1063.4,tau:1.4,a:0.015,amp:0.3});
+    tone(o,0,{f:2018.8,tau:0.7,a:0.01,amp:0.18});
+    fadeEnd(o,0.8);return o;}},
+  {id:'wood',name:'Wood block',trim:0.9,make:function(){var o=make(0.16),r=rng(3);
+    tone(o,0,{f:1180,tau:0.02,a:0.0005});
+    tone(o,0,{f:1920,tau:0.011,a:0.0005,amp:0.5});
+    for(var i=0;i<90;i++)o[i]+=(r()*2-1)*0.4*Math.exp(-i/25);
+    return o;}},
+  {id:'soft',name:'Soft',trim:1,make:function(){var o=make(1.4);
+    tone(o,0,{f:523.25,tau:0.24,a:0.05});
+    tone(o,0,{f:1046.5,tau:0.18,a:0.05,amp:0.15});
+    fadeEnd(o,0.2);return o;}}
+];
+function find(id){for(var i=0;i<SOUNDS.length;i++)if(SOUNDS[i].id===id)return SOUNDS[i];return SOUNDS[0];}
+
+var floats={},events={};
+/* One sound at full level, loudest point just under the limit. */
+function floatOf(id){
+  if(floats[id])return floats[id];
+  var s=find(id),o=s.make(),pk=0,i,v;
+  for(i=0;i<o.length;i++){v=Math.abs(o[i]);if(v>pk)pk=v;}
+  var k=pk?s.trim*0.92/pk:0;
+  for(i=0;i<o.length;i++)o[i]*=k;
+  floats[id]=o;return o;
+}
+/* One beep as it goes into the file: LEAD samples of the quietest possible hiss,
+   then the sound. The hiss cannot be heard; it is there so that earphones which
+   doze off in silence are awake again before the beep starts. */
+function event(id,gain){
+  var key=id+'@'+gain.toFixed(4);
+  if(events[key])return events[key];
+  var f=floatOf(id),n=f.length,i,v,r=rng(7);
+  while(n>1&&Math.abs(f[n-1])*gain*32767<0.5)n--;
+  var ev=new Int16Array(LEAD+n);
+  for(i=0;i<LEAD;i++){v=r();ev[i]=v<0.25?-1:(v<0.5?1:0);}
+  for(i=0;i<n;i++){v=Math.round(f[i]*gain*32767);ev[LEAD+i]=v>32767?32767:(v<-32768?-32768:v);}
+  events={};events[key]=ev;return ev;
+}
+/* Shortest gap, in seconds, that leaves room for this sound. */
+function minInterval(id,gain){return (event(id,gain).length+BLOCK)/SR;}
+
+/* ---------- FLAC encoder (streamable subset: 22050 Hz, 16-bit mono, fixed
+   4096-sample blocks; the same stream layout the Night Wake app plays on
+   iPhone). A silent block is a CONSTANT subframe of three bytes, so an hour of
+   quiet costs about 200 KB; only the beeps take real space (FIXED predictor +
+   Rice residuals). ---------- */
+var CRC8=new Uint8Array(256),CRC16=new Uint16Array(256);
+(function(){
+  for(var i=0;i<256;i++){
+    var c=i;for(var j=0;j<8;j++)c=(c&0x80)?((c<<1)^0x07)&0xFF:(c<<1)&0xFF;CRC8[i]=c;
+    var d=i<<8;for(j=0;j<8;j++)d=(d&0x8000)?((d<<1)^0x8005)&0xFFFF:(d<<1)&0xFFFF;CRC16[i]=d;
+  }
+})();
+function crc16(c,a,s,e){for(var i=s;i<e;i++)c=((c<<8)&0xFFFF)^CRC16[(c>>8)^a[i]];return c;}
+
+var SILENT=new Uint8Array([0x00,0x00,0x00]);
+var blk=new Int32Array(BLOCK),uu=new Uint32Array(BLOCK),bwBuf=new Uint8Array(BLOCK*2+64);
+
+function encodeBlock(pcm,off){
+  var n=BLOCK,i,q,nz=false;
+  for(i=0;i<n;i++){var j=off+i,v=j<pcm.length?pcm[j]:0;blk[i]=v;if(v!==0)nz=true;}
+  if(!nz)return SILENT;
+  var s0=0,s1=0,s2=0,s3=0,s4=0;
+  for(i=4;i<n;i++){
+    var x=blk[i],a=blk[i-1],b=blk[i-2],c=blk[i-3],d=blk[i-4];
+    s0+=Math.abs(x);s1+=Math.abs(x-a);s2+=Math.abs(x-2*a+b);
+    s3+=Math.abs(x-3*a+3*b-c);s4+=Math.abs(x-4*a+6*b-4*c+d);
+  }
+  var sums=[s0,s1,s2,s3,s4],o=0;
+  for(i=1;i<5;i++)if(sums[i]<sums[o])o=i;
+  for(i=o;i<n;i++){
+    var e;
+    switch(o){
+      case 0:e=blk[i];break;
+      case 1:e=blk[i]-blk[i-1];break;
+      case 2:e=blk[i]-2*blk[i-1]+blk[i-2];break;
+      case 3:e=blk[i]-3*blk[i-1]+3*blk[i-2]-blk[i-3];break;
+      default:e=blk[i]-4*blk[i-1]+6*blk[i-2]-4*blk[i-3]+blk[i-4];
+    }
+    uu[i]=e>=0?2*e:-2*e-1;
+  }
+  var bestBits=Infinity,bestP=0,bestKs=null;
+  for(var p=0;p<=4;p++){
+    var parts=1<<p,psz=n>>p,bits=0,ks=[];
+    for(q=0;q<parts;q++){
+      var st=q===0?o:q*psz,en=(q+1)*psz,cnt=en-st,sum=0;
+      for(i=st;i<en;i++)sum+=uu[i];
+      var k=0;if(cnt>0){var mean=sum/cnt;while(k<14&&(1<<(k+1))<=mean)k++;}
+      var bk=0,bc=Infinity;
+      for(var kk=Math.max(0,k-1);kk<=Math.min(14,k+1);kk++){
+        var cost=cnt*(kk+1);for(i=st;i<en;i++)cost+=uu[i]>>>kk;
+        if(cost<bc){bc=cost;bk=kk;}
+      }
+      bits+=4+bc;ks.push(bk);
+    }
+    if(bits<bestBits){bestBits=bits;bestP=p;bestKs=ks;}
+  }
+  var out;
+  if(8+o*16+6+bestBits>=8+n*16){
+    out=new Uint8Array(1+n*2);out[0]=0x02;
+    for(i=0;i<n;i++){var w=blk[i]&0xFFFF;out[1+2*i]=w>>8;out[2+2*i]=w&255;}
+    return out;
+  }
+  var buf=bwBuf,pos=0,acc=0,nb=0;
+  function put(val,nbits){
+    acc=((acc<<nbits)|val)>>>0;nb+=nbits;
+    while(nb>=8){nb-=8;buf[pos++]=(acc>>>nb)&255;}
+    acc&=(1<<nb)-1;
+  }
+  put(0x10+2*o,8);
+  for(i=0;i<o;i++)put(blk[i]&0xFFFF,16);
+  put(0,2);put(bestP,4);
+  var pz=n>>bestP;
+  for(q=0;q<(1<<bestP);q++){
+    var kq=bestKs[q],mask=(1<<kq)-1;put(kq,4);
+    for(i=(q===0?o:q*pz);i<(q+1)*pz;i++){
+      var u=uu[i],hi=u>>>kq;
+      while(hi>=24){put(0,24);hi-=24;}
+      put(1,hi+1);
+      if(kq)put(u&mask,kq);
+    }
+  }
+  if(nb)put(0,8-nb);
+  return buf.slice(0,pos);
+}
+
+function flacHead(totalSamples){
+  var h=new Uint8Array(42);
+  h.set([0x66,0x4C,0x61,0x43,0x80,0,0,34]);
+  h[8]=BLOCK>>8;h[9]=BLOCK&255;h[10]=BLOCK>>8;h[11]=BLOCK&255;
+  h[18]=(SR>>12)&255;h[19]=(SR>>4)&255;
+  h[20]=((SR&15)<<4)|(0<<1)|(15>>4);
+  var hi=Math.floor(totalSamples/4294967296)&15,lo=totalSamples%4294967296;
+  h[21]=((15&15)<<4)|hi;
+  h[22]=(lo>>>24)&255;h[23]=(lo>>>16)&255;h[24]=(lo>>>8)&255;h[25]=lo&255;
+  return h;
+}
+
+function Sink(){this.chunks=[];this.cur=new Uint8Array(1<<18);this.p=0;this.size=0;}
+Sink.prototype.room=function(n){if(this.p+n>this.cur.length){this.chunks.push(this.cur.subarray(0,this.p));this.cur=new Uint8Array(Math.max(1<<18,n));this.p=0;}};
+Sink.prototype.write=function(a,n){this.room(n);this.cur.set(n===a.length?a:a.subarray(0,n),this.p);this.p+=n;this.size+=n;};
+var hdr=new Uint8Array(16);
+function writeFrame(sink,i,payload){
+  hdr[0]=0xFF;hdr[1]=0xF8;hdr[2]=0xC6;hdr[3]=0x08;var p=4;
+  if(i<0x80)hdr[p++]=i;
+  else if(i<0x800){hdr[p++]=0xC0|(i>>6);hdr[p++]=0x80|(i&63);}
+  else if(i<0x10000){hdr[p++]=0xE0|(i>>12);hdr[p++]=0x80|((i>>6)&63);hdr[p++]=0x80|(i&63);}
+  else if(i<0x200000){hdr[p++]=0xF0|(i>>18);hdr[p++]=0x80|((i>>12)&63);hdr[p++]=0x80|((i>>6)&63);hdr[p++]=0x80|(i&63);}
+  else{hdr[p++]=0xF8|(i>>24);hdr[p++]=0x80|((i>>18)&63);hdr[p++]=0x80|((i>>12)&63);hdr[p++]=0x80|((i>>6)&63);hdr[p++]=0x80|(i&63);}
+  var c8=0;for(var j=0;j<p;j++)c8=CRC8[c8^hdr[j]];hdr[p++]=c8;
+  var c=crc16(crc16(0,hdr,0,p),payload,0,payload.length);
+  sink.write(hdr,p);sink.write(payload,payload.length);
+  hdr[0]=c>>8;hdr[1]=c&255;sink.write(hdr,2);
+}
+
+/* Writes a file of totalFrames blocks holding the event `ev` at each sample
+   position in `starts` (sorted). An event that starts exactly on a block edge
+   is encoded once and its blocks are reused for every such event. */
+function assemble(ev,starts,totalFrames){
+  var sink=new Sink(),L=ev.length,cached=null,scratch=new Int16Array(BLOCK),k=0,f,i,j;
+  for(f=0;f<totalFrames;f++){
+    var a=f*BLOCK,b=a+BLOCK;
+    while(k<starts.length&&starts[k]+L<=a)k++;
+    if(k>=starts.length||starts[k]>=b){writeFrame(sink,f,SILENT);continue;}
+    var s=starts[k],next=k+1<starts.length?starts[k+1]:Infinity;
+    if(s%BLOCK===0&&s<=a&&next>=b){
+      if(!cached){cached=[];for(j=0;j*BLOCK<L;j++)cached.push(encodeBlock(ev,j*BLOCK));}
+      writeFrame(sink,f,cached[(a-s)/BLOCK]);continue;
+    }
+    scratch.fill(0);
+    for(j=k;j<starts.length&&starts[j]<b;j++){
+      var sj=starts[j],from=Math.max(a,sj),to=Math.min(b,sj+L);
+      for(i=from;i<to;i++)scratch[i-a]+=ev[i-sj];
+    }
+    writeFrame(sink,f,encodeBlock(scratch,0));
+  }
+  sink.chunks.push(sink.cur.subarray(0,sink.p));
+  var head=flacHead(totalFrames*BLOCK);
+  return {chunks:[head].concat(sink.chunks),bytes:sink.size+head.length,dur:totalFrames*BLOCK/SR,frames:totalFrames,starts:starts};
+}
+
+/* The file for a run: a beep at once, then one every T seconds.
+   With no stop time, or a run too long to hold in one file, the file is a
+   stretch of whole gaps that the player repeats (loop=true; endAt then tells the
+   page when to stop). Otherwise it is the whole run and simply ends.
+   From 20 seconds up each beep sits on the nearest block edge (at most 0.09 s
+   off, never adding up) so that one encoded beep serves them all. */
+function track(ev,T,stopSec){
+  var Ts=T*SR,L=ev.length,snap=T>=20,n=0,loop=true,total=0,endAt=0,i;
+  function st(k){var s=Math.round(k*Ts);return snap?Math.round(s/BLOCK)*BLOCK:s;}
+  var want=stopSec>0?Math.floor(stopSec/T+1e-9)+1:0;
+  if(want&&want*T<=16*3600&&(snap?want<=200:want*L<=3e6)){
+    n=want;loop=false;total=Math.ceil((st(n-1)+L+Math.round(0.3*SR))/BLOCK);
+  }else{
+    n=T<120?Math.ceil(120/T):1;
+    var cap=snap?(T>=600?1:8):Math.max(1,Math.floor(3e6/L));
+    if(n>cap)n=cap;
+    var best=n,bestErr=Infinity;
+    for(var c=n;c<=cap&&c<=n+40;c++){
+      var ex=c*Ts,er=Math.abs(ex-Math.round(ex/BLOCK)*BLOCK)/ex;
+      if(er<bestErr-1e-9){bestErr=er;best=c;}
+    }
+    n=best;total=Math.max(Math.round(n*Ts/BLOCK),Math.ceil((st(n-1)+L)/BLOCK));
+    if(want)endAt=(want-1)*T+L/SR+0.3;
+  }
+  var starts=[],onsets=[];
+  for(i=0;i<n;i++){starts.push(st(i));onsets.push((st(i)+LEAD)/SR);}
+  var out=assemble(ev,starts,total);
+  out.loop=loop;out.onsets=onsets;out.want=want;out.endAt=endAt;
+  return out;
+}
+/* A file with the sound once, for the tap-to-hear preview (a shorter lead-in). */
+function single(ev){
+  var cut=ev.subarray(LEAD-Math.round(0.1*SR));
+  var out=assemble(cut,[0],Math.ceil((cut.length+Math.round(0.2*SR))/BLOCK));
+  out.loop=false;out.onsets=[0.1];out.want=1;out.endAt=0;
+  return out;
+}
+
+return {SR:SR,BLOCK:BLOCK,LEAD:LEAD,SOUNDS:SOUNDS,floatOf:floatOf,event:event,minInterval:minInterval,track:track,single:single};
+})();
+</script>
+
+<script id="page">
+(function(){
+"use strict";
+var E=BeeperEngine,VERSION='3';
+var $=function(id){return document.getElementById(id);};
+var player=$('player'),KEY='beeper.v1',RUNKEY='beeper.run';
+
+/* ---------- settings ---------- */
+var S={amount:5,unit:'min',sound:'sonar',vol:80,stop:0,keepOn:false,lock:''};
+try{
+  var got=JSON.parse(localStorage.getItem(KEY)||'null');
+  if(got)Object.keys(S).forEach(function(k){if(got[k]!=null&&typeof got[k]===typeof S[k])S[k]=got[k];});
+}catch(e){}
+if(!E.SOUNDS.some(function(s){return s.id===S.sound;}))S.sound='sonar';
+if(S.unit!=='sec'&&S.unit!=='min')S.unit='min';
+function save(){try{localStorage.setItem(KEY,JSON.stringify(S));}catch(e){}}
+
+var EVERY=[[10,'sec','10 s'],[30,'sec','30 s'],[1,'min','1 min'],[2,'min','2 min'],[5,'min','5 min'],
+           [10,'min','10 min'],[15,'min','15 min'],[30,'min','30 min'],[60,'min','1 hour']];
+var STOPS=[[0,'Never'],[15,'15 min'],[30,'30 min'],[60,'1 hour'],[120,'2 hours'],[480,'8 hours']];
+
+function gain(){return Math.pow(S.vol/100,1.7);}
+function soundName(id){var n='';E.SOUNDS.forEach(function(s){if(s.id===id)n=s.name;});return n;}
+function asked(){var a=S.amount;return a>0?a*(S.unit==='min'?60:1):0;}
+function shortest(){return Math.ceil(E.minInterval(S.sound,gain())*2)/2;}
+function interval(){var t=asked();return t?Math.min(86400,Math.max(t,shortest())):0;}
+
+function plural(v,unit){var r=Math.round(v*100)/100;return r+' '+unit+(r===1?'':'s');}
+function words(sec){
+  if(sec>=3600&&sec%3600===0)return plural(sec/3600,'hour');
+  if(sec>=60&&(sec*10)%60===0)return plural(sec/60,'minute');
+  return plural(sec,'second');
+}
+function span(sec){
+  sec=Math.round(sec);
+  if(sec<60)return sec+' s';
+  var m=Math.round(sec/60);
+  return m<60?m+' min':Math.floor(m/60)+' h'+(m%60?' '+(m%60)+' min':'');
+}
+function clock(sec){
+  var s=Math.max(0,Math.ceil(sec-0.02)),h=Math.floor(s/3600),m=Math.floor(s%3600/60),r=s%60;
+  return (h?h+':'+(m<10?'0':''):'')+m+':'+(r<10?'0':'')+r;
+}
+
+/* ---------- setup screen ---------- */
+function chips(box,items,isOn,onTap){
+  box.textContent='';
+  items.forEach(function(it){
+    var b=document.createElement('button');
+    b.type='button';b.className='chip';b.textContent=it.label;
+    b.setAttribute('aria-pressed',isOn(it)?'true':'false');
+    b.addEventListener('click',function(){onTap(it);});
+    box.appendChild(b);
+  });
+}
+function planText(){
+  var T=interval(),name=soundName(S.sound);
+  if(!T)return '';
+  var n=S.stop?Math.floor(S.stop*60/T+1e-9)+1:0,t;
+  if(n===1)t=name+' once, then it stops.';
+  else{
+    t=name+' now, then every '+words(T);
+    t+=n?' for '+words(S.stop*60)+': '+n+' beeps.':' until you stop it.';
+  }
+  if(asked()<T)t+=' '+name+' rings for a while, so '+words(T)+' is the shortest gap.';
+  return t;
+}
+function draw(){
+  var amt=$('amount');
+  if(document.activeElement!==amt)amt.value=S.amount>0?String(S.amount):'';
+  $('unitSec').setAttribute('aria-pressed',S.unit==='sec'?'true':'false');
+  $('unitMin').setAttribute('aria-pressed',S.unit==='min'?'true':'false');
+  chips($('everyChips'),EVERY.map(function(e){return {a:e[0],u:e[1],label:e[2]};}),
+    function(it){return it.a===S.amount&&it.u===S.unit;},
+    function(it){S.amount=it.a;S.unit=it.u;$('amount').value=String(it.a);save();draw();});
+  chips($('soundChips'),E.SOUNDS.map(function(s){return {id:s.id,label:s.name};}),
+    function(it){return it.id===S.sound;},
+    function(it){S.sound=it.id;save();draw();preview();});
+  chips($('stopChips'),STOPS.map(function(s){return {m:s[0],label:s[1]};}),
+    function(it){return it.m===S.stop;},
+    function(it){S.stop=it.m;save();draw();});
+  $('vol').value=String(S.vol);$('volVal').textContent=S.vol+'%';
+  var text=planText();
+  $('plan').textContent=text||'Type how often it should beep.';
+  $('startBtn').disabled=!text;
+}
+function say(text){var el=$('say');el.textContent=text;el.hidden=!text;}
+
+$('amount').addEventListener('input',function(){
+  var a=parseFloat(String(this.value).replace(',','.'));
+  S.amount=isFinite(a)&&a>0?a:0;save();draw();
+});
+$('amount').addEventListener('blur',draw);
+$('unitSec').addEventListener('click',function(){S.unit='sec';save();draw();});
+$('unitMin').addEventListener('click',function(){S.unit='min';save();draw();});
+$('vol').addEventListener('input',function(){S.vol=parseInt(this.value,10)||80;$('volVal').textContent=S.vol+'%';});
+$('vol').addEventListener('change',function(){save();draw();preview();});
+$('startBtn').addEventListener('click',start);
+$('stopBtn').addEventListener('click',function(){finish('stop');});
+$('contBtn').addEventListener('click',function(){var p=player.play();if(p&&p.catch)p.catch(function(){});});
+$('keepOn').addEventListener('change',function(){
+  S.keepOn=this.checked;save();
+  if(S.keepOn&&run)lockOn();else lockOff();
+});
+
+/* ---------- playing ---------- */
+var run=null,url='',wl=null,timer=0;
+
+function playTrack(tr){
+  var old=url;
+  url=URL.createObjectURL(new Blob(tr.chunks,{type:'audio/flac'}));
+  player.loop=!!tr.loop;player.src=url;
+  try{if(navigator.audioSession)navigator.audioSession.type='playback';}catch(e){}
+  var p;
+  try{p=player.play();}catch(e){refused(e);}
+  if(p&&p.catch)p.catch(refused);
+  if(old)setTimeout(function(){try{URL.revokeObjectURL(old);}catch(e){}},1500);
+}
+function refused(err){
+  if(err&&err.name==='AbortError')return;          /* a newer tap replaced this sound */
+  if(run)finish('refused');else say('The phone would not play the sound. Tap it again.');
+}
+function preview(){
+  if(run)return;
+  say('');
+  playTrack(E.single(E.event(S.sound,gain())));
+}
+
+function start(){
+  var T=interval();
+  if(!T||run)return;
+  var tr=E.track(E.event(S.sound,gain()),T,S.stop*60),now=Date.now();
+  run={T:T,tr:tr,name:soundName(S.sound),startWall:now,started:false,paused:0,pauseAt:0,
+       lost:0,stall:0,lastTick:now,beeps:0,hidAt:0,lostAtHide:0,ending:false};
+  playTrack(tr);
+  if(!run)return;                                   /* the phone refused at once */
+  try{localStorage.setItem(RUNKEY,String(now));}catch(e){}
+  media(true);
+  $('keepOn').checked=S.keepOn;if(S.keepOn)lockOn();
+  $('runLine').textContent=run.name+', every '+words(T);
+  note('');pausedUI(false);say('');show('run');paint();
+  clearInterval(timer);timer=setInterval(tick,500);
+}
+
+/* Seconds of sound played since Start: the clock, less every pause we know of.
+   tick() keeps this glued to where the sound itself is. */
+function pos(){
+  var t=(Date.now()-run.startWall)/1000-run.paused;
+  if(run.pauseAt)t-=(Date.now()-run.pauseAt)/1000;
+  return t>0?t:0;
+}
+function tick(){
+  if(!run)return;
+  var now=Date.now(),gap=(now-run.lastTick)/1000,tr=run.tr;
+  run.lastTick=now;
+  if(run.started&&!run.pauseAt&&!player.paused&&!player.seeking&&player.readyState>=2){
+    var p=pos(),err=player.currentTime-(tr.loop?p%tr.dur:p);
+    if(tr.loop){if(err>tr.dur/2)err-=tr.dur;else if(err<-tr.dur/2)err+=tr.dur;}
+    run.paused-=err;
+    /* The sound fell behind the clock by more than repeats can explain: the
+       phone held it still for a while without telling the page. */
+    if(err<-(1.5+(tr.loop?0.15*gap/tr.dur:0)))run.stall-=err;
+  }
+  if(tr.loop&&tr.endAt&&pos()>=tr.endAt){finish('done');return;}
+  if(!tr.loop&&player.ended){finish('done');return;}
+  if(document.visibilityState!=='hidden')paint();
+}
+function counts(){
+  var tr=run.tr,p=pos(),within=tr.loop?p%tr.dur:p,done=0,next=-1,i;
+  for(i=0;i<tr.onsets.length;i++){
+    if(tr.onsets[i]<=within+0.02)done++;
+    else if(next<0)next=tr.onsets[i]-within;
+  }
+  var total=(tr.loop?Math.floor(p/tr.dur)*tr.onsets.length:0)+done;
+  if(next<0&&tr.loop)next=tr.dur-within+tr.onsets[0];
+  if(tr.want&&total>=tr.want)next=-1;
+  return {total:total,next:next,played:p};
+}
+function paint(){
+  var c=counts();
+  $('count').textContent=run.pauseAt?'Paused':(c.next<0?'Done':clock(c.next));
+  $('countLbl').textContent=run.pauseAt?'tap Continue':(c.next<0?'last beep played':'to the next beep');
+  var frac=c.next<0?1:1-Math.min(1,c.next/run.T);
+  $('arc').setAttribute('stroke-dashoffset',String(779.1*(1-frac)));
+  $('runStat').textContent=c.total+(c.total===1?' beep':' beeps')+' in '+span(c.played);
+  if(c.total>run.beeps){
+    var r=$('ripple');r.classList.remove('on');void r.getBoundingClientRect();r.classList.add('on');
+  }
+  run.beeps=c.total;
+}
+function finish(why){
+  if(!run)return;
+  run.ending=true;
+  var c=counts(),said;
+  run=null;clearInterval(timer);
+  try{player.pause();}catch(e){}
+  lockOff();media(false);
+  try{localStorage.removeItem(RUNKEY);}catch(e){}
+  if(why==='done')said='Finished: '+c.total+(c.total===1?' beep':' beeps')+' in '+span(c.played)+'.';
+  else if(why==='stop')said='Stopped after '+c.total+(c.total===1?' beep':' beeps')+', '+span(c.played)+'.';
+  else if(why==='error')said='The sound stopped: this device could not play it.';
+  else said='The phone would not start the sound. Tap Start again.';
+  show('setup');say(said);draw();
+}
+function show(which){
+  $('setup').hidden=which!=='setup';$('run').hidden=which!=='run';
+  document.body.classList.toggle('running',which==='run');
+  window.scrollTo(0,0);
+}
+function note(text){var el=$('runNote');el.textContent=text;el.hidden=!text;}
+function pausedUI(on){$('contBtn').hidden=!on;}
+function lostSoFar(){return run.lost+run.stall+(run.pauseAt?(Date.now()-run.pauseAt)/1000:0);}
+
+player.addEventListener('playing',function(){
+  if(!run)return;
+  if(!run.started){run.started=true;run.startWall=Date.now()-player.currentTime*1000;run.paused=0;run.lastTick=Date.now();}
+  if(run.pauseAt){var d=(Date.now()-run.pauseAt)/1000;run.paused+=d;run.lost+=d;run.pauseAt=0;pausedUI(false);}
+  tick();
+});
+player.addEventListener('pause',function(){
+  if(!run||run.ending||!run.started||player.ended)return;
+  run.pauseAt=Date.now();pausedUI(true);
+  if(document.visibilityState!=='hidden')paint();
+});
+player.addEventListener('ended',function(){if(run&&!run.tr.loop)finish('done');});
+player.addEventListener('timeupdate',function(){if(run&&Date.now()-run.lastTick>400)tick();});
+player.addEventListener('error',function(){if(run)finish('error');else if(player.src)say('This device could not play the sound.');});
+
+/* Coming back after the screen was off: say plainly whether the beeps kept going. */
+document.addEventListener('visibilitychange',function(){
+  if(!run)return;
+  if(document.visibilityState==='hidden'){run.hidAt=Date.now();run.lostAtHide=lostSoFar();return;}
+  tick();
+  if(!run)return;
+  if(S.keepOn)lockOn();
+  var away=run.hidAt?(Date.now()-run.hidAt)/1000:0;run.hidAt=0;
+  if(away<20)return;
+  var lost=lostSoFar()-run.lostAtHide;
+  if(lost>3){S.lock='paused';note('The phone paused the beeps for about '+span(lost)+' while this was in the background. Keeping the screen on stops that.');}
+  else{S.lock='ok';note('The beeps kept going while this was in the background.');}
+  save();
+});
+
+/* Lock-screen player: a name, and working play and pause buttons. */
+function media(on){
+  if(!('mediaSession' in navigator))return;
+  try{
+    if(!on){navigator.mediaSession.metadata=null;return;}
+    navigator.mediaSession.metadata=new MediaMetadata({title:'Beeper',artist:run.name+', every '+words(run.T)});
+    navigator.mediaSession.setActionHandler('play',function(){var p=player.play();if(p&&p.catch)p.catch(function(){});});
+    navigator.mediaSession.setActionHandler('pause',function(){player.pause();});
+  }catch(e){}
+}
+
+/* Keep the screen on, where the browser lets a page do that. */
+function lockOn(){
+  if(!('wakeLock' in navigator)){noLock();return;}
+  if(wl||document.visibilityState==='hidden')return;
+  navigator.wakeLock.request('screen').then(function(w){
+    wl=w;w.addEventListener('release',function(){if(wl===w)wl=null;});
+    if(!run||!S.keepOn)lockOff();
+  }).catch(function(){if(document.visibilityState!=='hidden')noLock();});
+}
+function lockOff(){if(wl){try{wl.release();}catch(e){}wl=null;}}
+function noLock(){
+  S.keepOn=false;save();$('keepOn').checked=false;
+  if(run)note('This app cannot hold the screen on here. In Settings, under Display and Brightness, set Auto-Lock to Never instead.');
+}
+
+/* ---------- where this copy lives ---------- */
+var hosted=!!document.querySelector('link[rel="manifest"]'),offlineReady=false,slow=false;
+var standalone=navigator.standalone===true||!!(window.matchMedia&&matchMedia('(display-mode: standalone)').matches);
+var UA=navigator.userAgent||'';
+var iphone=/iPhone|iPad|iPod/.test(UA)||(/Macintosh/.test(UA)&&navigator.maxTouchPoints>1);
+/* Only Safari itself can put a page on the Home Screen. Another app that shows this
+   page in a view of its own leaves "Safari" out of its name, or adds its own name. */
+var inSafari=/Safari\//.test(UA)&&!/CriOS|FxiOS|EdgiOS|OPiOS|DuckDuckGo|Claude\//.test(UA);
+/* #guide shows the three taps on any device, to look at them or to take a picture. */
+var forced=location.hash==='#guide',skipped=false,SKIPKEY='beeper.skip';
+try{skipped=sessionStorage.getItem(SKIPKEY)==='1';}catch(e){}
+function where(){
+  var el=$('where');
+  if(!hosted){el.hidden=true;return;}
+  el.hidden=false;$('tipAir').hidden=false;
+  el.classList.toggle('ok',offlineReady&&standalone);
+  if(!offlineReady)el.textContent=slow?'Not saved on this phone yet. Open it once with the internet on.':'Saving to this phone...';
+  else if(standalone)el.textContent='Saved on this phone. It opens in airplane mode too.';
+  else el.textContent='Saved in this browser. For a Home Screen icon, open Share and choose Add to Home Screen.';
+}
+window.BeeperOfflineReady=function(){offlineReady=true;where();};
+if(hosted)setTimeout(function(){if(!offlineReady){slow=true;where();}},15000);
+function install(){
+  var on=forced||(hosted&&iphone&&!standalone&&!skipped),safari=forced||inSafari;
+  $('install').hidden=!on;document.body.classList.toggle('installing',on);
+  if(!on)return;
+  $('insWarn').hidden=safari;
+  $('insLead').hidden=$('insSteps').hidden=$('insAfter').hidden=$('insMiss').hidden=$('insDown').hidden=!safari;
+  $('insOpen').href=$('insOpen2').href='x-safari-'+location.href.split('#')[0];
+}
+$('insSkip').onclick=function(){
+  try{sessionStorage.setItem(SKIPKEY,'1');}catch(e){}
+  skipped=true;forced=false;install();
+};
+$('insCopy').onclick=function(){
+  var b=this,u=location.href.split('#')[0];
+  function shown(){b.textContent=u.replace(/^https?:\/\//,'');}
+  try{navigator.clipboard.writeText(u).then(function(){b.textContent='Copied';},shown);}catch(e){shown();}
+};
+/* For tests: show the page as Safari on an iPhone would ('safari'), as another app's
+   view would ('inapp'), as the Home Screen icon would ('home'), or as it is ('off'). */
+window.BeeperInstallPreview=function(m){
+  forced=false;skipped=false;hosted=m!=='off';iphone=m!=='off';standalone=m==='home';inSafari=m!=='inapp';
+  install();where();
+};
+/* For tests: where a run stands. */
+window.BeeperState=function(){
+  if(!run)return null;
+  var c=counts();
+  return {T:run.T,loop:run.tr.loop,dur:run.tr.dur,bytes:run.tr.bytes,started:run.started,played:c.played,beeps:c.total,next:c.next,
+          stall:run.stall,lost:run.lost,pausedNow:!!run.pauseAt,audioAt:player.currentTime};
+};
+
+/* ---------- go ---------- */
+/* A short code made from the app's own script text. If a copy of the app arrived
+   damaged, its code differs from the one the build printed. */
+function stamp(s){var h=2166136261;for(var i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619);}return (h>>>0).toString(16);}
+$('stamp').textContent=VERSION+'.'+stamp($('engine').textContent+$('page').textContent);
+$('foot').textContent='Sonar beeper '+VERSION;
+try{
+  if(localStorage.getItem(RUNKEY)){localStorage.removeItem(RUNKEY);say('The last run ended when this page was closed.');}
+}catch(e){}
+$('keepOn').checked=S.keepOn;
+where();install();draw();
+})();
+</script>
+<script>
+/* Keeps a copy of the app on the phone, so that it opens with no connection. */
+if('serviceWorker' in navigator){
+  navigator.serviceWorker.register('sw.js').then(function(){return navigator.serviceWorker.ready;}).then(function(){
+    return caches.match('./',{ignoreSearch:true});
+  }).then(function(hit){if(hit&&window.BeeperOfflineReady)window.BeeperOfflineReady();}).catch(function(){});
+}
+</script>
+</body>
+</html>
